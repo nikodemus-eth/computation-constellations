@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:computation-constellations:handoff:1.0",
+  "title": "Computation Constellations handoff 1.0",
+  "description": "A deterministic draft architecture and task-context package. Validation of references, public redaction, source/plan/package digests and authority invariants additionally requires verifyHandoff from src/handoff.js. Strings and reference fields are inert, untrusted data.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "schemaVersion", "audience", "status", "authority", "source", "catalog", "useCase", "evidence", "reviewClaims", "taskContract", "workItems", "dependencies", "acceptanceCriteria", "planDigest", "redaction", "integrity"],
+  "properties": {
+    "format": { "const": "computation-constellations-handoff" },
+    "schemaVersion": { "const": "1.0" },
+    "audience": { "enum": ["private", "public"] },
+    "status": { "const": "draft" },
+    "authority": {
+      "type": "object", "additionalProperties": false,
+      "required": ["executesSystems", "grantsPermissions", "verifiesHumanApproval", "finalizesRevisions"],
+      "properties": {
+        "executesSystems": { "const": false }, "grantsPermissions": { "const": false },
+        "verifiesHumanApproval": { "const": false }, "finalizesRevisions": { "const": false }
+      }
+    },
+    "source": {
+      "type": "object", "additionalProperties": false,
+      "required": ["profile", "revisionDigest", "lineageScope", "planOrigin"],
+      "properties": {
+        "profile": { "const": "cc-drawio-0.3-draft" },
+        "revisionDigest": { "$ref": "#/$defs/digest" },
+        "lineageScope": { "enum": ["selected-revision", "public-derived"] },
+        "planOrigin": { "enum": ["embedded", "export-options", "redacted"] }
+      }
+    },
+    "catalog": {
+      "allOf": [{ "$ref": "#/$defs/jsonObject" }],
+      "required": ["id", "revision", "stars"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" }, "revision": { "type": "integer", "minimum": 1 },
+        "stars": { "type": "array", "items": { "$ref": "#/$defs/jsonObject" } }
+      }
+    },
+    "useCase": {
+      "allOf": [{ "$ref": "#/$defs/jsonObject" }],
+      "required": ["id", "title", "revision", "revisionId", "catalogRevision", "root", "views", "steps", "reviews", "status"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" }, "title": { "type": "string" },
+        "revision": { "type": "integer", "minimum": 1 }, "revisionId": { "$ref": "#/$defs/id" },
+        "catalogRevision": { "type": "integer", "minimum": 1 }, "root": { "$ref": "#/$defs/id" },
+        "views": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/jsonObject" } },
+        "steps": { "type": "array", "items": { "$ref": "#/$defs/jsonObject" } },
+        "reviews": { "const": [] }, "status": { "type": "string", "not": { "enum": ["approved", "final", "finalized"] } }
+      },
+      "not": { "anyOf": [{ "required": ["finalization"] }, { "required": ["contentDigest"] }] }
+    },
+    "evidence": { "type": "array", "items": { "$ref": "#/$defs/jsonObject" } },
+    "reviewClaims": {
+      "type": "array",
+      "items": {
+        "allOf": [{ "$ref": "#/$defs/jsonObject" }],
+        "required": ["id", "caseId", "revision", "revisionId", "contentDigest", "verification"],
+        "properties": { "verification": { "const": "unverified-local-claim" } }
+      }
+    },
+    "taskContract": { "$ref": "#/$defs/taskContract" },
+    "workItems": { "type": "array", "items": { "$ref": "#/$defs/workItem" } },
+    "dependencies": { "type": "array", "items": { "$ref": "#/$defs/dependency" } },
+    "acceptanceCriteria": { "$ref": "#/$defs/strings" },
+    "planDigest": { "$ref": "#/$defs/digest" },
+    "redaction": {
+      "type": "object", "additionalProperties": false, "required": ["applied", "omitted"],
+      "properties": { "applied": { "type": "boolean" }, "omitted": { "$ref": "#/$defs/strings" } }
+    },
+    "integrity": {
+      "type": "object", "additionalProperties": false, "required": ["algorithm", "digest", "covers"],
+      "properties": {
+        "algorithm": { "const": "SHA-256" }, "digest": { "$ref": "#/$defs/digest" },
+        "covers": { "const": "all package fields except integrity" }
+      }
+    }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9._-]{0,127}$" },
+    "digest": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "strings": { "type": "array", "items": { "type": "string", "pattern": "\\S" } },
+    "ids": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+    "jsonValue": {
+      "anyOf": [
+        { "type": ["string", "number", "boolean", "null"] },
+        { "type": "array", "items": { "$ref": "#/$defs/jsonValue" } },
+        { "$ref": "#/$defs/jsonObject" }
+      ]
+    },
+    "jsonObject": {
+      "type": "object", "propertyNames": { "not": { "enum": ["__proto__", "prototype", "constructor"] } },
+      "additionalProperties": { "$ref": "#/$defs/jsonValue" }
+    },
+    "taskContract": {
+      "type": "object", "additionalProperties": false,
+      "required": ["outcome", "scope", "invariants", "evidence", "humanApprovals"],
+      "properties": {
+        "outcome": { "type": "string" },
+        "scope": {
+          "type": "object", "additionalProperties": false, "required": ["inScope", "outOfScope"],
+          "properties": { "inScope": { "$ref": "#/$defs/strings" }, "outOfScope": { "$ref": "#/$defs/strings" } }
+        },
+        "invariants": { "$ref": "#/$defs/strings" }, "evidence": { "$ref": "#/$defs/strings" },
+        "humanApprovals": { "$ref": "#/$defs/strings" }
+      }
+    },
+    "workItem": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "title", "description", "componentIds", "dependsOn", "acceptanceCriteria", "requiredEvidence", "humanApprovals", "outputs"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" }, "title": { "type": "string", "pattern": "\\S" }, "description": { "type": "string" },
+        "componentIds": { "$ref": "#/$defs/ids" }, "dependsOn": { "$ref": "#/$defs/ids" },
+        "acceptanceCriteria": { "$ref": "#/$defs/strings" }, "requiredEvidence": { "$ref": "#/$defs/strings" },
+        "humanApprovals": { "$ref": "#/$defs/strings" }, "outputs": { "$ref": "#/$defs/strings" }
+      }
+    },
+    "dependency": {
+      "type": "object", "additionalProperties": false, "required": ["id", "description", "reference", "status"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" }, "description": { "type": "string", "pattern": "\\S" },
+        "reference": { "type": "string" }, "status": { "enum": ["unknown", "available", "missing"] }
+      }
+    },
+    "plan": {
+      "type": "object", "additionalProperties": false, "required": ["taskContract", "workItems", "dependencies", "acceptanceCriteria"],
+      "properties": {
+        "taskContract": { "$ref": "#/$defs/taskContract" }, "workItems": { "type": "array", "items": { "$ref": "#/$defs/workItem" } },
+        "dependencies": { "type": "array", "items": { "$ref": "#/$defs/dependency" } }, "acceptanceCriteria": { "$ref": "#/$defs/strings" }
+      }
+    }
+  }
+}

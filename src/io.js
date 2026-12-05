@@ -1,7 +1,8 @@
 import { PROFILE, boardSize, versionLabel, validate, catalogFor, TYPES } from "./model.js";
+import { safeParsePlan } from "./handoff.js";
 export const escapeXML = (s) =>
   String(s ?? "").replace(
-    /[<>&"']/g,
+    /[<>&"'\n\r\t]/g,
     (c) =>
       ({
         "<": "&lt;",
@@ -9,6 +10,10 @@ export const escapeXML = (s) =>
         "&": "&amp;",
         '"': "&quot;",
         "'": "&apos;",
+        // Character references bypass XML attribute whitespace normalization.
+        "\n": "&#xA;",
+        "\r": "&#xD;",
+        "\t": "&#x9;",
       })[c],
   );
 const aliases = {
@@ -161,7 +166,12 @@ export function toDrawio(doc) {
         { kind: "active_area", data: v.area },
       ];
       if (v.id === c.root) {
-        records.push({ kind: "use_case", data: c });
+        const { handoff, ...caseRecord } = c;
+        records.push({ kind: "use_case", data: caseRecord });
+        if (handoff) records.push({
+          kind: "handoff_plan",
+          data: { caseId: c.id, schemaVersion: "1.0", payload: JSON.stringify(safeParsePlan(JSON.stringify(handoff))) },
+        });
         for (const st of c.steps) records.push({ kind: "step", data: st });
         for (const review of c.reviews)
           records.push({ kind: "review", data: review });
@@ -200,7 +210,7 @@ export function toDrawio(doc) {
     }
   return `<?xml version="1.0" encoding="UTF-8"?><mxfile compressed="false">${pages.join("")}</mxfile>`;
 }
-export function fromDrawio(text) {
+export function fromDrawio(text, Parser = globalThis.DOMParser) {
   if (new TextEncoder().encode(text).length > 2 * 1024 * 1024)
     throw Error("File exceeds the 2 MiB import limit.");
   if (
@@ -209,7 +219,8 @@ export function fromDrawio(text) {
     )
   )
     throw Error("Unsafe XML constructs or active content rejected.");
-  const xml = new DOMParser().parseFromString(text, "application/xml");
+  if (typeof Parser !== "function") throw Error("An XML parser is required. Use the browser or the cc command-line tool.");
+  const xml = new Parser().parseFromString(text, "application/xml");
   if (
     xml.querySelector("parsererror") ||
     xml.documentElement.tagName !== "mxfile"
@@ -276,6 +287,7 @@ export function fromDrawio(text) {
     caseRecords = [],
     stepRecords = [],
     reviewRecords = [],
+    handoffRecords = new Map(),
     members = [];
   let profileFound = false;
   for (const page of xml.querySelectorAll("diagram")) {
@@ -330,6 +342,12 @@ export function fromDrawio(text) {
           break;
         case "use_case":
           caseRecords.push({ ...r, views: [], steps: [], reviews: [] });
+          break;
+        case "handoff_plan":
+          if (r.schemaVersion !== "1.0" || typeof r.payload !== "string" || !r.caseId)
+            throw Error("Unsupported or incomplete handoff plan record.");
+          if (handoffRecords.has(r.caseId)) throw Error("Duplicate handoff plan for a use case.");
+          handoffRecords.set(r.caseId, safeParsePlan(r.payload));
           break;
         case "view":
         case "outer_area":
@@ -411,7 +429,10 @@ export function fromDrawio(text) {
   }
   if (!doc.catalog) throw Error("Missing current catalog.");
   doc.cases = caseRecords;
+  for (const id of handoffRecords.keys())
+    if (!doc.cases.some(c => c.id === id)) throw Error("Handoff plan references an unknown use case.");
   for (const c of doc.cases) {
+    if (handoffRecords.has(c.id)) c.handoff = handoffRecords.get(c.id);
     c.views = views
       .filter((v) => v.caseId === c.id)
       .map((v) => {

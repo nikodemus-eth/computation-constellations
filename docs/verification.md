@@ -2,7 +2,17 @@
 
 This receipt distinguishes automated behavior checks from external certification.
 
-## Automated
+## 2026-12-05 agent handoff alpha, 0.4.0-alpha.1
+
+- `npm run check` passed. All 52 Node tests passed on Node 24, including complete handoffs, all three digests, embedded-plan provenance, plan repair, stale revision guards, hard-link source protection, exact multiline XML preservation, redaction, and archive reproducibility.
+- Browser-native codec/security/responsive suite: 20/20 passed in an isolated headless Chromium 158.0.8127.0 session. No user browser profile was used.
+- Browser UI checks exercised the real five-component example, its three work items, child-revision creation, roadmap persistence after reload, actual ZIP/JSON downloads, public requirement redaction, correction of dangling plan references, and 390 px layout.
+- A simulated storage-quota failure preserved the accepted saved bytes and reported the new roadmap as memory-only. Closing the roadmap and switching cases while hashing was paused did not mutate either case.
+- The actual browser-downloaded bundle passed independent ZIP CRC and SHA-256 checks. Its JSON passed strict CLI verification, and its editable map reproduced the exact handoff source-revision digest. No page errors or external network requests were observed in that UI session.
+- The actual browser archive was extracted into a clean directory. CLI help, example inspection, strict export, and strict verification ran without package installation or `node_modules`.
+- GitHub Actions separately checks Node 22 and 24 and records actual published assets and native packaging outcomes in each release manifest. Local browser checks do not certify Electron launch on another operating system, external draw.io Desktop, or Microsoft Visio.
+
+## Earlier prototype checks
 
 - `npm run check`: application module syntax passes.
 - `npm test`: 11 model tests pass, including quota-failure preservation and redaction checks against editable XML, SVG, text, and retained semantic data.

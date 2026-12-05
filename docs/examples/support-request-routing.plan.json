@@ -1,0 +1,52 @@
+{
+  "taskContract": {
+    "outcome": "Build and test a local support-request routing prototype using the synthetic contracts and rules included in this task plan.",
+    "scope": {
+      "inScope": ["Define request and result contracts.", "Implement deterministic routing against local synthetic fixtures.", "Record proposed queue assignments and pending human reviews in a local test store."],
+      "outOfScope": ["Production systems and real customer data.", "Network requests, credentials, account changes, and sending messages.", "Deployment or operational approval."]
+    },
+    "invariants": ["A request contains a nonempty requestId and an array of category strings. Category comparisons are exact and case-sensitive; deduplicate identical category strings before routing.", "Exactly one distinct category account proposes account-support; exactly one distinct category billing proposes billing-support.", "No category, any unknown category, or multiple distinct categories produce pending_review with no queue.", "A result contains requestId, status, queue, and reason. Status is proposed_assignment, pending_review, or conflict. Queue is null unless there is one unambiguous supported category.", "An identical requestId and payload returns the original result and preserves one case record. A repeated requestId with a different payload reports conflict and leaves the original record unchanged.", "A diagram or local approval note never grants permission to operate another system."],
+    "evidence": ["Version-linked test results for routine, ambiguous, unknown, and duplicate requests.", "A sample result for each synthetic fixture.", "A list of assumptions, unresolved questions, and changed files."],
+    "humanApprovals": ["A human reviews the proposed rules and implementation before any use with real requests.", "Deployment and access to external systems need separate explicit authorization."]
+  },
+  "workItems": [
+    {
+      "id": "WORK-001",
+      "title": "Define contracts and synthetic fixtures",
+      "description": "Use the request and result contracts and routing rules in the task invariants. Create synthetic fixtures for account, billing, unknown, conflicting, empty, repeated-category, identical-repeat, and conflicting-repeat inputs.",
+      "componentIds": ["S-INPUT", "S-RULES", "S-STORE"],
+      "dependsOn": [],
+      "acceptanceCriteria": ["Fixtures cover all eight declared cases with explicit expected status, queue, and record-count behavior.", "Malformed request fields produce an explicit validation error without creating a case record."],
+      "requiredEvidence": ["Contract definitions and fixture data linked to the implementation revision."],
+      "humanApprovals": [],
+      "outputs": ["Request/result schemas", "Synthetic test fixtures"]
+    },
+    {
+      "id": "WORK-002",
+      "title": "Implement the local routing and review paths",
+      "description": "Evaluate explicit rules, propose a queue only for one recognized category, and preserve unresolved requests for human review.",
+      "componentIds": ["S-RULES", "S-ACTION", "S-HUMAN", "S-STORE"],
+      "dependsOn": ["WORK-001"],
+      "acceptanceCriteria": ["Account requests select account-support; billing requests select billing-support.", "Unknown, empty, and conflicting categories produce pending_review with no queue assignment.", "Duplicate identical category strings are treated as one category.", "Reprocessing an identical request ID and payload returns the original result and preserves one case record.", "Reusing a request ID with a different payload returns conflict and preserves the original case record."],
+      "requiredEvidence": ["Local run output for each fixture."],
+      "humanApprovals": [],
+      "outputs": ["Local routing implementation", "Local test store"]
+    },
+    {
+      "id": "WORK-003",
+      "title": "Verify behavior and return the handoff evidence",
+      "description": "Run the fixtures against the implementation and explain remaining limits. Do not promote a local review claim into trusted finalization.",
+      "componentIds": ["S-HUMAN", "S-STORE"],
+      "dependsOn": ["WORK-002"],
+      "acceptanceCriteria": ["All eight cases and malformed-field validation have explicit expected and actual results.", "The returned evidence identifies the code revision and the handoff package digest.", "Any untested behavior is listed explicitly."],
+      "requiredEvidence": ["Test report", "Changed-file list", "Known limitations"],
+      "humanApprovals": ["Human acceptance of the result before external use."],
+      "outputs": ["Verification report", "Implementation handoff"]
+    }
+  ],
+  "dependencies": [
+    {"id": "DEP-RULES", "description": "Companion explanation of the synthetic rules. The complete contracts and required behavior are also included in this plan.", "reference": "docs/examples/support-request-rules.md", "status": "available"},
+    {"id": "DEP-OWNER", "description": "A real operational owner must approve any future production rules.", "reference": "", "status": "unknown"}
+  ],
+  "acceptanceCriteria": ["Routine and exception paths match the synthetic rules.", "Evidence distinguishes tested behavior from proposed behavior.", "No external system is contacted or changed by the prototype."]
+}

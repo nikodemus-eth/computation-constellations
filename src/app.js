@@ -21,9 +21,13 @@ import {
   saveDocument,
   recoverDocument,
 } from "./model.js";
-import { toDrawio, toVisio, toVisioStencil, fromDrawio, routeText, toSVG, download } from "./io.js";
-const masterWorkspace = new URLSearchParams(location.search).has("master");
-const workspaceStorage = { getItem: key => localStorage.getItem(masterWorkspace ? key + ".master17" : key), setItem: (key, value) => localStorage.setItem(masterWorkspace ? key + ".master17" : key, value) };
+import { toDrawio, toVisio, toVisioStencil, fromDrawio, toSVG, download, zipFiles } from "./io.js";
+import { createHandoff, renderHandoffMarkdown, normalizePlan, safeParsePlan, validatePlan, handoffDocument, verifyHandoff } from "./handoff.js";
+const workspaceQuery = new URLSearchParams(location.search);
+const exampleWorkspace = workspaceQuery.get("example") === "support";
+const masterWorkspace = !exampleWorkspace && workspaceQuery.has("master");
+const workspaceSuffix = exampleWorkspace ? ".support-example" : masterWorkspace ? ".master17" : "";
+const workspaceStorage = { getItem: key => localStorage.getItem(key + workspaceSuffix), setItem: (key, value) => localStorage.setItem(key + workspaceSuffix, value) };
 const $ = (s) => document.querySelector(s),
   esc = (s) =>
     String(s ?? "").replace(
@@ -40,6 +44,21 @@ const $ = (s) => document.querySelector(s),
 const isolatedPreview = location.pathname === "/tests/preview";
 let doc = masterWorkspace ? masterSeed() : seed(),
   loadError = "";
+if (exampleWorkspace) {
+  try {
+    const responses = await Promise.all([
+      fetch("/docs/examples/support-request-routing.drawio"),
+      fetch("/docs/examples/support-request-routing.plan.json"),
+    ]);
+    if (responses.some(response => !response.ok)) throw Error("Bundled example files are unavailable.");
+    doc = fromDrawio(await responses[0].text());
+    const plan = safeParsePlan(await responses[1].text());
+    editCase(doc, doc.cases[0].id, "Added the bundled synthetic build roadmap", c => { c.handoff = plan; });
+    doc.cases[0].author = { kind: "agent", principal: "bundled-example-unverified" };
+  } catch (error) {
+    loadError = "Could not open the bundled example: " + error.message;
+  }
+}
 try {
   const saved = isolatedPreview ? null : workspaceStorage.getItem("cc.current");
   if (saved) {
@@ -141,18 +160,28 @@ const field = (name, value, caption = name, type = "text") =>
   `<label class="field">${esc(caption)}<input name="${name}" type="${type}" value="${esc(value)}" placeholder="Unknown" ${type === "number" ? 'step="1"' : ""}></label>`;
 const select = (name, value, values, caption = name) =>
   `<label class="field">${esc(caption)}<select name="${name}">${values.map((v) => `<option value="${esc(v)}" ${v === value ? "selected" : ""}>${esc(v.replaceAll("_", " "))}</option>`).join("")}</select></label>`;
+function validationReport(workspace, selectedId) {
+  const report = validate(workspace, selectedId);
+  for (const c of workspace.cases.filter(item => !selectedId || item.id === selectedId)) {
+    if (!c.handoff) continue;
+    const componentIds = [...(catalogFor(workspace, c)?.stars || []).map(s => s.id), ...c.views.flatMap(v => v.instances.map(i => i.id))];
+    const planning = validatePlan(c.handoff, { componentIds });
+    for (const kind of ["errors", "warnings"]) report[kind].push(...planning[kind].map(message => ({ id: c.id, message: "Build roadmap: " + message })));
+  }
+  return report;
+}
 function render() {
   const c = current(),
     v = currentView(),
-    report = validate(doc, c.id),
+    report = validationReport(doc, c.id),
     selected = [...v.instances, ...v.flows].find((x) => x.id === selection);
   const active = v.instances.filter((i) => i.active).length;
   $("#app").innerHTML =
-    `<aside class="sidebar"><a class="brand" href="#" aria-label="Computation Constellations home"><span class="brand-symbol">✳</span><span>Computation<br><strong>Constellations</strong></span></a><div class="workspace-label"><span class="avatar">NC</span><div>Personal workspace<small>Local · single author</small></div></div><div class="side-heading">WORKSPACE <button class="icon-button" data-action="new" aria-label="New constellation">＋</button></div><button class="side-main active" data-action="home"><span>⌘</span> Constellations <span class="count">${doc.cases.length}</span></button><div class="case-list">${doc.cases.map((x, i) => `<button class="case-link ${x.id === c.id ? "selected" : ""}" data-case="${x.id}"><span class="case-dot"></span><span>${esc(x.title)}</span><small>0${i + 1}</small></button>`).join("")}</div><div class="side-divider"></div><a class="side-main" href="${masterWorkspace ? "/" : "/?master=1"}">${masterWorkspace ? "↶ Original workspace" : "✳ 17-star master version"}</a><button class="side-main" data-action="catalog"><span>✧</span> Star catalog <span class="count">${doc.catalog.stars.length}</span></button><button class="side-main" data-action="compare"><span>◫</span> Compare views</button><button class="side-main" data-action="history"><span>↶</span> Revision history</button><button class="side-main" data-action="import"><span>↥</span> Import diagram</button><input id="import-file" type="file" accept=".drawio,.xml" hidden><div class="sidebar-bottom"><span class="local-dot"></span> Your work stays on this device<button class="help-link" data-action="help">Keyboard & help <span>?</span></button></div></aside>
+    `<aside class="sidebar"><a class="brand" href="#" aria-label="Computation Constellations home"><span class="brand-symbol">✳</span><span>Computation<br><strong>Constellations</strong></span></a><div class="workspace-label"><span class="avatar">NC</span><div>Personal workspace<small>Local · single author</small></div></div><div class="side-heading">WORKSPACE <button class="icon-button" data-action="new" aria-label="New constellation">＋</button></div><button class="side-main active" data-action="home"><span>⌘</span> Constellations <span class="count">${doc.cases.length}</span></button><div class="case-list">${doc.cases.map((x, i) => `<button class="case-link ${x.id === c.id ? "selected" : ""}" data-case="${x.id}"><span class="case-dot"></span><span>${esc(x.title)}</span><small>0${i + 1}</small></button>`).join("")}</div><div class="side-divider"></div><a class="side-main" href="/?example=support">↗ Try the support example</a><a class="side-main" href="${masterWorkspace ? "/" : "/?master=1"}">${masterWorkspace ? "↶ Original workspace" : "✳ 17-star master version"}</a><button class="side-main" data-action="catalog"><span>✧</span> Star catalog <span class="count">${doc.catalog.stars.length}</span></button><button class="side-main" data-action="compare"><span>◫</span> Compare views</button><button class="side-main" data-action="history"><span>↶</span> Revision history</button><button class="side-main" data-action="import"><span>↥</span> Import diagram</button><input id="import-file" type="file" accept=".drawio,.xml" hidden><div class="sidebar-bottom"><span class="local-dot"></span> Your work stays on this device<button class="help-link" data-action="help">Keyboard & help <span>?</span></button></div></aside>
  <main><header class="topbar"><div class="breadcrumb">Workspace <span>/</span> Constellations <span>/</span> <b>${esc(c.title)}</b></div><div class="top-actions"><span class="save-state">${dirty ? "○" : "✓"} ${esc(saveStatus)}</span><button class="button" data-action="save">Save</button><button class="button primary" data-action="export">Export <span>↗</span></button></div></header>
  <section class="page-heading"><div><div class="eyebrow">CONSTELLATION / ${String(doc.cases.indexOf(c) + 1).padStart(2, "0")}</div><div class="title-row"><h1>${esc(c.title)}</h1><span class="status">${esc(c.status.replaceAll("_", " "))}</span><button class="icon-button" data-action="rename" aria-label="Rename constellation">✎</button></div><p>${esc(c.description)}</p></div><div class="mode-switch" aria-label="Editor mode"><button data-mode="design" class="${mode === "design" ? "chosen" : ""}">⌁ Design</button><button data-mode="explain" class="${mode === "explain" ? "chosen" : ""}">▷ Explain</button></div></section>
- <div class="workspace-toolbar"><div class="tabs"><button data-tab="canvas" class="${tab === "canvas" ? "chosen" : ""}">Architecture</button><button data-tab="list" class="${tab === "list" ? "chosen" : ""}">Components & flows</button><button data-action="walkthrough">Walkthrough <span>${c.steps.length}</span></button></div><div class="canvas-actions"><span>Catalog v${c.catalogRevision}</span><button class="text-button ${report.errors.length ? "error-text" : ""}" data-action="validate">${report.errors.length ? "⚠" : "✓"} ${report.errors.length ? report.errors.length + " issues" : "Structure valid"}</button><button class="icon-button" data-action="undo" aria-label="Undo" ${undo.length ? "" : "disabled"}>↶</button><button class="icon-button" data-action="redo" aria-label="Redo" ${redo.length ? "" : "disabled"}>↷</button></div></div>
- <section class="editor-layout"><div class="canvas-section"><div class="view-bar"><div>${v.parent ? '<button class="text-button" data-action="back">← Parent view</button> <span>/</span> ' : ""}<b>${esc(v.title)}</b><input class="workspace-search" id="workspace-search" aria-label="Search stars and flows" placeholder="Search stars…" value="${esc(search)}"><span class="subtle">${active} active components · ${v.flows.filter((f) => f.active).length} relationships</span></div><button class="text-button" data-action="connect">${connectFrom ? "Cancel connection" : "＋ Connect"}</button></div>${tab === "canvas" ? canvas(v) : list(v)}<div class="canvas-footer"><span><i class="legend-dot"></i> Solid: data · Dashed: control · Dotted: observation <span class="footer-separator">/</span> No system execution</span><div><button class="icon-button" data-action="zoom-out" aria-label="Zoom out">−</button><button class="text-button" data-action="zoom-reset">${Math.round(zoom * 100)}%</button><button class="icon-button" data-action="zoom-in" aria-label="Zoom in">＋</button></div></div>${mode === "explain" ? explainBar() : `<div class="hint"><span>↗</span> Drag a star into the active area. Select a component to inspect its relationships.<button class="text-button" data-action="help">View shortcuts</button></div>`}</div><aside class="inspector">${inspector(selected)}</aside></section><footer class="page-footer">A shared vocabulary. An intentional architecture.<span>Documentation workspace <span class="footer-separator">·</span> v0.1</span></footer></main>`;
+ <div class="workspace-toolbar"><div class="tabs"><button data-tab="canvas" class="${tab === "canvas" ? "chosen" : ""}">Architecture</button><button data-tab="list" class="${tab === "list" ? "chosen" : ""}">Components & flows</button><button data-action="walkthrough">Walkthrough <span>${c.steps.length}</span></button><button data-action="handoff">Build roadmap</button></div><div class="canvas-actions"><span>Catalog v${c.catalogRevision}</span><button class="text-button ${report.errors.length ? "error-text" : ""}" data-action="validate">${report.errors.length ? "⚠" : "✓"} ${report.errors.length ? report.errors.length + " issues" : "Structure valid"}</button><button class="icon-button" data-action="undo" aria-label="Undo" ${undo.length ? "" : "disabled"}>↶</button><button class="icon-button" data-action="redo" aria-label="Redo" ${redo.length ? "" : "disabled"}>↷</button></div></div>
+ <section class="editor-layout"><div class="canvas-section"><div class="view-bar"><div>${v.parent ? '<button class="text-button" data-action="back">← Parent view</button> <span>/</span> ' : ""}<b>${esc(v.title)}</b><input class="workspace-search" id="workspace-search" aria-label="Search stars and flows" placeholder="Search stars…" value="${esc(search)}"><span class="subtle">${active} active components · ${v.flows.filter((f) => f.active).length} relationships</span></div><button class="text-button" data-action="connect">${connectFrom ? "Cancel connection" : "＋ Connect"}</button></div>${tab === "canvas" ? canvas(v) : list(v)}<div class="canvas-footer"><span><i class="legend-dot"></i> Solid: data · Dashed: control · Dotted: observation <span class="footer-separator">/</span> No system execution</span><div><button class="icon-button" data-action="zoom-out" aria-label="Zoom out">−</button><button class="text-button" data-action="zoom-reset">${Math.round(zoom * 100)}%</button><button class="icon-button" data-action="zoom-in" aria-label="Zoom in">＋</button></div></div>${mode === "explain" ? explainBar() : `<div class="hint"><span>↗</span> Drag a star into the active area. Select a component to inspect its relationships.<button class="text-button" data-action="help">View shortcuts</button></div>`}</div><aside class="inspector">${inspector(selected)}</aside></section><footer class="page-footer">A shared vocabulary. An intentional architecture.<span>Documentation workspace <span class="footer-separator">·</span> v0.4.0 alpha</span></footer></main>`;
   bind();
   if (connectFrom)
     toast("Select the destination component to create a connector.");
@@ -440,10 +469,10 @@ function bind() {
       ]
         .map((b) => b.toString(16).padStart(2, "0"))
         .join("");
-      const report = validate(candidate);
+      const report = validationReport(candidate);
       modal(
         "Review imported diagram",
-        `<p>File: <b>${esc(file.name)}</b></p><p>${candidate.cases.length} use cases · ${candidate.catalog.stars.length} catalog stars · ${report.errors.length} structural errors</p><p class="subtle">This replaces the current workspace after preserving its previous save. Imported approval records remain historical; imported use cases open as new drafts.</p><details><summary>Semantic comparison</summary><pre>${esc(compareImports(doc, candidate))}</pre></details><p class="subtle">SHA-256: <code>${hash}</code></p><div class="modal-actions"><button class="button" value="cancel">Cancel</button><button class="button primary">Accept import</button></div>`,
+        `<p>File: <b>${esc(file.name)}</b></p><p>${candidate.cases.length} use cases · ${candidate.catalog.stars.length} catalog stars · ${report.errors.length} validation issues</p>${report.errors.map(issue => `<p class="error-text">${esc(issue.message)}</p>`).join("")}<p class="subtle">This replaces the current workspace after preserving its previous save. Imported approval records remain historical; imported use cases open as new drafts. Planning issues can be corrected in Build roadmap.</p><details><summary>Semantic comparison</summary><pre>${esc(compareImports(doc, candidate))}</pre></details><p class="subtle">SHA-256: <code>${hash}</code></p><div class="modal-actions"><button class="button" value="cancel">Cancel</button><button class="button primary">Accept import</button></div>`,
         () => {
           const sources = new Map(
             [...candidate.imports, ...doc.imports].map((x) => [x.id, x]),
@@ -772,6 +801,9 @@ function action(name) {
     case "history":
       historyDialog();
       break;
+    case "handoff":
+      handoffDialog();
+      break;
     case "export":
       exportDialog();
       break;
@@ -822,9 +854,9 @@ function connectDialog() {
   );
 }
 function validationDialog() {
-  const r = validate(doc);
+  const r = validationReport(doc);
   modal(
-    "Structural validation",
+    "Structure and roadmap validation",
     `<div class="validation-summary ${r.errors.length ? "error-text" : ""}">${r.errors.length ? "⚠ " + r.errors.length + " blocking issues" : "✓ No blocking structural issues"}</div><p class="subtle">Structural validity does not establish implementation or evidence.</p>${[...r.errors, ...r.warnings].map((e) => `<div class="issue"><b>${esc(e.message)}</b><code>${esc(e.id)}</code></div>`).join("") || "<p>All references resolve.</p>"}<div class="modal-actions"><button class="button" value="cancel">Close</button></div>`,
   );
 }
@@ -1070,15 +1102,90 @@ function historyDialog() {
     }
   };
 }
+function handoffDialog() {
+  const targetCaseId = caseId, targetRevisionId = current().revisionId;
+  let saving = false;
+  const plan = normalizePlan(current().handoff || {});
+  const lines = value => String(value || "").split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+  const area = (name, values, caption, rows = 3) => `<label class="field">${esc(caption)}<textarea name="${esc(name)}" rows="${rows}">${esc(Array.isArray(values) ? values.join("\n") : values)}</textarea></label>`;
+  const workMarkup = (item, n) => `<details class="roadmap-item" data-work-row="${n}" ${n === 0 ? "open" : ""}><summary>${esc(item.id)}: ${esc(item.title || "New build step")}</summary>${field(`work.${n}.id`, item.id, "Step ID")}${field(`work.${n}.title`, item.title, "Step title")}${area(`work.${n}.description`, item.description, "Work to perform")}${area(`work.${n}.acceptanceCriteria`, item.acceptanceCriteria, "Acceptance criteria (one per line)")}<details><summary>Dependencies, scope, and returned evidence</summary>${area(`work.${n}.componentIds`, item.componentIds, "Map component IDs (one per line)", 2)}${area(`work.${n}.dependsOn`, item.dependsOn, "Depends on step IDs (one per line)", 2)}${area(`work.${n}.requiredEvidence`, item.requiredEvidence, "Required evidence (one per line)", 2)}${area(`work.${n}.humanApprovals`, item.humanApprovals, "Human decisions needed (one per line)", 2)}${area(`work.${n}.outputs`, item.outputs, "Outputs to return (one per line)", 2)}</details><button type="button" class="text-button danger" data-remove-work="${n}">Remove step</button></details>`;
+  const dependencyMarkup = (item, n) => `<fieldset data-dependency-row="${n}"><legend>Dependency ${n + 1}</legend>${field(`dependency.${n}.id`, item.id, "Dependency ID")}${area(`dependency.${n}.description`, item.description, "What is needed", 2)}${field(`dependency.${n}.reference`, item.reference, "Reference (optional)")}${select(`dependency.${n}.status`, item.status, ["unknown", "available", "missing"], "Availability")}<button type="button" class="text-button danger" data-remove-dependency="${n}">Remove dependency</button></fieldset>`;
+  const readWorks = () => {
+    const data = new FormData($("#dialog form"));
+    return [...document.querySelectorAll("[data-work-row]")].map(row => {
+      const n = row.dataset.workRow, item = {};
+      for (const key of ["id", "title", "description"]) item[key] = String(data.get(`work.${n}.${key}`) || "").trim();
+      for (const key of ["componentIds", "dependsOn", "acceptanceCriteria", "requiredEvidence", "humanApprovals", "outputs"]) item[key] = lines(data.get(`work.${n}.${key}`));
+      return item;
+    });
+  };
+  const readDependencies = () => {
+    const data = new FormData($("#dialog form"));
+    return [...document.querySelectorAll("[data-dependency-row]")].map(row => {
+      const n = row.dataset.dependencyRow;
+      return Object.fromEntries(["id", "description", "reference", "status"].map(key => [key, String(data.get(`dependency.${n}.${key}`) || "").trim()]));
+    });
+  };
+  const componentHelp = catalog().stars.map(s => `<li><code>${esc(s.id)}</code>: ${esc(s.label)}</li>`).join("");
+  modal("Build roadmap", `<p>Describe the work a person or agent should perform. These details stay with this diagram revision and appear in the handoff export. Leave unknowns empty; the export will identify them.</p>
+    <h3>1. Outcome</h3>${area("outcome", plan.taskContract.outcome, "What should be accomplished?")}
+    <h3>2. Scope</h3>${area("inScope", plan.taskContract.scope.inScope, "Included work (one item per line)")}${area("outOfScope", plan.taskContract.scope.outOfScope, "Excluded work (one item per line)")}
+    <h3>3. Invariants</h3>${area("invariants", plan.taskContract.invariants, "What must remain true? (one item per line)")}
+    <h3>4. Evidence</h3>${area("evidence", plan.taskContract.evidence, "What evidence should be returned? (one item per line)")}
+    <h3>5. Human decisions</h3>${area("humanApprovals", plan.taskContract.humanApprovals, "Which decisions require a person? (one item per line)")}
+    <h3>Build steps</h3><p>Declare step dependencies explicitly. Map arrows describe the system and do not automatically set the build order.</p><details><summary>Available component IDs</summary><ul>${componentHelp}</ul></details>
+    <div id="handoff-work-items">${plan.workItems.map(workMarkup).join("")}</div><button type="button" class="button" id="add-work-item">Add build step</button>
+    <details><summary>External dependencies</summary><div id="handoff-dependencies">${plan.dependencies.map(dependencyMarkup).join("")}</div><button type="button" class="button" id="add-handoff-dependency">Add dependency</button></details>
+    ${area("acceptanceCriteria", plan.acceptanceCriteria, "Overall acceptance criteria (one per line)")}
+    <div class="quiet-note">Saving creates a new draft revision. A roadmap records requirements; operational permission must come from the person and system authorizing the work.</div>
+    <div class="modal-actions"><button class="button" value="cancel">Cancel</button><button class="button primary">Save roadmap</button></div>`, async data => {
+      if (saving) return;
+      if (mode !== "design") throw Error("Switch to Design to edit the roadmap.");
+      if (caseId !== targetCaseId || current().revisionId !== targetRevisionId) throw Error("The map changed. Reopen Build roadmap before saving.");
+      const next = safeParsePlan(JSON.stringify({
+        taskContract: { outcome: String(data.get("outcome") || "").trim(), scope: { inScope: lines(data.get("inScope")), outOfScope: lines(data.get("outOfScope")) }, invariants: lines(data.get("invariants")), evidence: lines(data.get("evidence")), humanApprovals: lines(data.get("humanApprovals")) },
+        workItems: readWorks(), dependencies: readDependencies(), acceptanceCriteria: lines(data.get("acceptanceCriteria")),
+      }));
+      const sourceText = JSON.stringify(doc), candidate = clone(doc), form = $("#dialog form"), submit = form.querySelector(".modal-actions .primary");
+      saving = true;
+      submit.disabled = true;
+      try {
+        editCase(candidate, targetCaseId, "Updated build roadmap and task contract", c => { c.handoff = next; });
+        await createHandoff(candidate, targetCaseId, { audience: "private" });
+        if (!form.isConnected || !$("#dialog").open || mode !== "design" || caseId !== targetCaseId || current().revisionId !== targetRevisionId || JSON.stringify(doc) !== sourceText) throw Error("The map or dialog changed while saving. Reopen Build roadmap and try again.");
+        undo.push(clone(doc));
+        if (undo.length > 30) undo.shift();
+        redo = [];
+        doc = candidate;
+        dirty = true;
+        const saved = persist();
+        $("#dialog").close();
+        render();
+        toast(saved ? "Roadmap saved as a new draft. Use Export to download the handoff." : "Roadmap is in memory only. Save failed; export an editable file to preserve your changes.");
+      } finally {
+        saving = false;
+        submit.disabled = false;
+      }
+    });
+  const nextId = (prefix, items) => { let n = 1; while (items.some(item => item.id === `${prefix}-${String(n).padStart(3, "0")}`)) n++; return `${prefix}-${String(n).padStart(3, "0")}`; };
+  const bindWorkRemovals = () => document.querySelectorAll("[data-remove-work]").forEach(button => { button.onclick = () => { const items = readWorks(); items.splice(Number(button.dataset.removeWork), 1); $("#handoff-work-items").innerHTML = items.map(workMarkup).join(""); bindWorkRemovals(); }; });
+  const bindDependencyRemovals = () => document.querySelectorAll("[data-remove-dependency]").forEach(button => { button.onclick = () => { const items = readDependencies(); items.splice(Number(button.dataset.removeDependency), 1); $("#handoff-dependencies").innerHTML = items.map(dependencyMarkup).join(""); bindDependencyRemovals(); }; });
+  $("#add-work-item").onclick = () => { const items = readWorks(); items.push({ id: nextId("WORK", items), title: "", description: "", componentIds: [], dependsOn: [], acceptanceCriteria: [], requiredEvidence: [], humanApprovals: [], outputs: [] }); $("#handoff-work-items").innerHTML = items.map(workMarkup).join(""); bindWorkRemovals(); const row = $("#handoff-work-items").lastElementChild; row.open = true; row.querySelector('[name$=".title"]').focus(); };
+  $("#add-handoff-dependency").onclick = () => { const items = readDependencies(); items.push({ id: nextId("DEP", items), description: "", reference: "", status: "unknown" }); $("#handoff-dependencies").innerHTML = items.map(dependencyMarkup).join(""); bindDependencyRemovals(); };
+  bindWorkRemovals(); bindDependencyRemovals();
+}
+
 function exportDialog() {
   modal(
     "Export constellation",
-    `<p class="subtle">Editable files include all use cases for a private export. Visio VSDX includes editable pages and Shape Data; VSSX exports the current catalog as a stencil. SVG shows the current view; text describes the current use case. Visio import back into this app is not supported.</p>${select("format", "drawio", ["drawio", "visio_vsdx", "visio_stencil_vssx", "svg", "text", "manifest"], "Format")}${select("audience", "private", ["private", "public"], "Audience")}<div class="export-preview"><b>Public export policy</b><p>Only this use case. Restricted components and their connectors are removed. Free-text descriptions, local labels, conditions, walkthroughs, evidence, and history are omitted to prevent indirect disclosure. No editable source is embedded in SVG.</p></div><div class="modal-actions"><button class="button" value="cancel">Cancel</button><button class="button primary">Download export ↗</button></div>`,
-    (data) => {
+    `<p class="subtle">The handoff bundle contains this map, its build roadmap, full contracts, evidence references, and JSON an agent can inspect. It includes this use case and its pinned component catalog. Use Build roadmap to add requirements before exporting.</p>${select("format", "handoff_bundle", ["handoff_bundle", "handoff_json", "handoff_markdown", "drawio", "visio_vsdx", "visio_stencil_vssx", "svg", "text", "manifest"], "Format")}${select("audience", "private", ["private", "public"], "Audience")}<details><summary>Other formats</summary><p>Private draw.io and Visio files contain all workspace use cases. SVG shows the current view. Visio export is one-way. Handoff and text exports contain the selected use case and its complete pinned catalog.</p></details><div class="export-preview"><b>Public export policy</b><p>Only this use case. Restricted records, task requirements, local labels, descriptions, conditions, walkthroughs, reviews, and evidence are omitted. A public handoff is a structural reference and cannot supply a complete build assignment. No editable source is embedded in SVG.</p></div><div class="modal-actions"><button class="button" value="cancel">Cancel</button><button class="button primary">Download export ↗</button></div>`,
+    async (data) => {
+      const snapshot = clone(doc), selectedCase = caseId, selectedView = viewId, exportForm = $("#dialog form");
+      const sourceCase = snapshot.cases.find(c => c.id === selectedCase);
       const publicView = data.get("audience") === "public",
-        out = publicView ? redact(doc, caseId) : clone(doc),
-        c = out.cases.find((c) => c.id === caseId),
-        v = c.views.find((v) => v.id === viewId);
+        out = publicView ? redact(snapshot, selectedCase) : snapshot,
+        c = out.cases.find((c) => c.id === selectedCase),
+        v = c.views.find((v) => v.id === selectedView);
       if (!v)
         throw Error(
           "This view is excluded from the public export. Return to the root view.",
@@ -1088,7 +1195,32 @@ function exportDialog() {
       const basename = publicView
         ? "shared-constellation"
         : c.title.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-      if (format === "drawio") {
+      if (format.startsWith("handoff_") || format === "text") {
+        const handoff = await createHandoff(snapshot, selectedCase, { audience: publicView ? "public" : "private" });
+        const verification = await verifyHandoff(handoff);
+        if (!verification.valid) throw Error(verification.errors.join("; "));
+        const json = JSON.stringify(handoff, null, 2) + "\n";
+        const markdown = renderHandoffMarkdown(handoff);
+        if (format === "handoff_bundle") {
+          const source = handoffDocument(handoff);
+          const files = [
+            { name: "handoff.json", data: json },
+            { name: "roadmap.md", data: markdown },
+            { name: "map.drawio", data: toDrawio(source) },
+            { name: "README.txt", data: "Computation Constellations handoff\n\nStart with roadmap.md, or give handoff.json to an agent. Both describe the same package. map.drawio contains the selected use case and its full pinned catalog. Other use cases, imported originals, and local snapshot history are excluded.\n\nThe package includes contracts and evidence references as authored. Links are not fetched. A checksum checks content integrity, not identity or approval. Review claims are unverified. A map never grants operational permission.\n\nVerify: node scripts/cc.mjs verify handoff.json\nInspect the map: node scripts/cc.mjs inspect map.drawio\n\nPublic exports remove task requirements and other descriptive detail. They are structural references, not complete build assignments.\n" },
+          ];
+          const hashes = await Promise.all(files.map(async file => {
+            const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(file.data));
+            return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("") + "  " + file.name;
+          }));
+          files.push({ name: "SHA256SUMS.txt", data: hashes.join("\n") + "\n" });
+          content = zipFiles(Object.fromEntries(files.map(file => [file.name, file.data]))); type = "application/zip"; extension = "handoff.zip";
+        } else if (format === "handoff_json") {
+          content = json; type = "application/json"; extension = "handoff.json";
+        } else {
+          content = markdown; type = format === "text" ? "text/plain" : "text/markdown"; extension = format === "text" ? "txt" : "roadmap.md";
+        }
+      } else if (format === "drawio") {
         content = toDrawio(out);
         type = "application/xml";
         extension = "drawio";
@@ -1100,10 +1232,6 @@ function exportDialog() {
         content = toSVG(out, c, v);
         type = "image/svg+xml";
         extension = "svg";
-      } else if (format === "text") {
-        content = routeText(out, c);
-        type = "text/plain";
-        extension = "txt";
       } else {
         content = JSON.stringify(
           {
@@ -1135,13 +1263,14 @@ function exportDialog() {
         action: "Export download requested",
         format,
         audience: data.get("audience"),
-        revision: current().revision,
-        caseId,
+        revision: sourceCase.revision,
+        revisionId: sourceCase.revisionId,
+        caseId: selectedCase,
         at: new Date().toISOString(),
       });
-      persist();
-      $("#dialog").close();
-      toast("Download requested. Check your browser downloads for completion.");
+      const saved = persist();
+      if (exportForm.isConnected) $("#dialog").close();
+      toast(saved ? "Download requested. Check your browser downloads for completion." : "Download requested. Local saving failed; current changes remain in memory.");
       render();
     },
   );

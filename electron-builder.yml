@@ -1,6 +1,6 @@
 appId: org.computationconstellations.desktop
 productName: Computation Constellations
-artifactName: Computation-Constellations-17-Stars-${version}-${os}-${arch}.${ext}
+artifactName: Computation-Constellations-${version}-${os}-${arch}.${ext}
 asar: true
 directories:
   output: dist
@@ -9,6 +9,9 @@ files:
   - index.html
   - styles.css
   - src/**
+  - docs/examples/**
+  - schemas/**
+  - LICENSE
   - package.json
 extraResources:
   - from: desktop/READ-ME.txt
