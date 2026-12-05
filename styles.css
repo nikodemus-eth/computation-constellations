@@ -933,6 +933,19 @@ dialog::backdrop {
   justify-content: space-between;
   margin-bottom: 20px;
 }
+.roadmap-item {
+  margin: 14px 0;
+  padding: 14px;
+  border: 1px solid #dcd3e4;
+  border-radius: 8px;
+}
+.roadmap-item summary {
+  cursor: pointer;
+  margin-bottom: 12px;
+  font-weight: 600;
+}
+#dialog h3 { margin: 22px 0 10px; }
+#dialog details > summary { cursor: pointer; }
 .modal-head h2 {
   font-size: 20px;
   font-weight: 550;
@@ -1286,6 +1299,7 @@ pre {
   }
   .tabs {
     gap: 18px;
+    flex-wrap: wrap;
   }
   .canvas-actions {
     padding-bottom: 7px;

@@ -1,7 +1,8 @@
-COMPUTATION CONSTELLATIONS — 17-STAR STANDALONE EDITION
+COMPUTATION CONSTELLATIONS: STANDALONE ALPHA EDITION
 
-This offline desktop app opens the 17-star candidate master, with Rules-led
-triage and Governed model explanation examples. No Node.js installation,
+This offline desktop app opens a five-component synthetic support-routing
+example with a build roadmap. The 17-star master is available in the sidebar.
+No Node.js installation,
 terminal server, account or Internet connection is needed to use the app.
 
 Windows x64: Extract the entire ZIP, then open Computation Constellations.exe.
@@ -26,8 +27,12 @@ Use Save for local storage and Export for portable backups. Keep a backup
 before deleting the app profile or moving to another machine. Clearing the
 app profile deletes its local workspace. No automatic update service runs.
 
-Both the original workspace and the 17-star workspace are included, but the
-17-star workspace opens by default. Their local saves remain separate.
+The support example, original workspace and 17-star workspace are included.
+Their local saves remain separate. Choose Build roadmap to record requirements
+and steps. Export a private handoff bundle for map.drawio, roadmap.md,
+handoff.json, instructions and checksums. Give the roadmap or JSON to your
+coding agent with your actual request. Exported links are references; their
+contents are not fetched or embedded.
 
 All model descriptions and paths are documentation. The app does not execute
 models, device feeds, APIs or database operations. Finalization is blocked

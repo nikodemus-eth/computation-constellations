@@ -1,5 +1,6 @@
-import { masterSeed, seed, validate, redact, renameCatalog } from "../src/model.js";
+import { masterSeed, seed, validate, redact, renameCatalog, revisionDigest } from "../src/model.js";
 import { toDrawio, fromDrawio } from "../src/io.js";
+import { createHandoff, verifyHandoff, safeParsePlan } from "../src/handoff.js";
 const lines = [];
 const assert = (value, message) => {
   if (!value) throw Error(message);
@@ -45,6 +46,17 @@ check("Full seed XML round trip", () => {
     }
   }
 });
+try {
+  const original = seed(), c = original.cases[0], text = "First line\nSecond\tcolumn\rcarriage\r\npaired";
+  c.description = text;
+  c.views[0].flows[0].input_contract = text;
+  const before = await revisionDigest(original, c);
+  const reopened = fromDrawio(toDrawio(original)), after = reopened.cases[0];
+  assert(after.description === text && after.views[0].flows[0].input_contract === text, "exact LF, TAB and CR retained");
+  assert(after.revisionId === c.revisionId, "revision identity retained");
+  assert(await revisionDigest(reopened, after) === before, "source digest retained after native XML parsing");
+  lines.push("PASS Native XML whitespace and source digest round trip");
+} catch (error) { lines.push("FAIL Native XML whitespace and source digest round trip: " + error.message); }
 check("Pinned historical catalogs round trip", () => {
   const a = seed();
   renameCatalog(a, "S-INPUT", "Renamed input");
@@ -73,6 +85,28 @@ check("Public redacted file round trips without excluded content", () => {
   assert(!xml.includes("SENSITIVE"), "redaction");
   assert(validate(fromDrawio(xml)).errors.length === 0, "redacted validity");
 });
+const bundledPlan = safeParsePlan(await (await fetch("/docs/examples/support-request-routing.plan.json")).text());
+check("Build roadmap arrays survive the browser XML round trip", () => {
+  const a = seed();
+  a.cases[0].handoff = bundledPlan;
+  const b = fromDrawio(toDrawio(a));
+  assert(JSON.stringify(b.cases[0].handoff) === JSON.stringify(bundledPlan), "complete plan preserved");
+  assert(b.cases[1].handoff === undefined, "unrelated use case unchanged");
+});
+check("Public XML removes authored task requirements", () => {
+  const a = seed(); a.cases[0].handoff = bundledPlan;
+  const xml = toDrawio(redact(a, a.cases[0].id));
+  assert(!xml.includes("handoff_plan") && !xml.includes(bundledPlan.taskContract.outcome), "private plan removed");
+});
+try {
+  const a = fromDrawio(await (await fetch("/docs/examples/support-request-routing.drawio")).text());
+  a.cases[0].handoff = bundledPlan;
+  const handoff = await createHandoff(a, a.cases[0].id);
+  const result = await verifyHandoff(handoff);
+  assert(result.valid && result.digestMatches && result.sourceDigestMatches && result.planDigestMatches, "all three digests match");
+  assert(handoff.workItems.length === 3, "build roadmap included");
+  lines.push("PASS Browser handoff export and integrity verification");
+} catch (error) { lines.push("FAIL Browser handoff export and integrity verification: " + error.message); }
 const malicious = [
   [
     "unprofiled shape",

@@ -1,0 +1,234 @@
+name: Publish prerelease
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths: ['package.json']
+  workflow_dispatch:
+    inputs:
+      build_desktop:
+        description: Attempt optional native desktop packages
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-prerelease
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Require a matching prerelease version
+        id: version
+        env:
+          CC_REF_TYPE: ${{ github.ref_type }}
+          CC_REF_NAME: ${{ github.ref_name }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync, appendFileSync, existsSync } from 'node:fs';
+          const { version, license } = JSON.parse(readFileSync('package.json', 'utf8'));
+          if (!/^\d+\.\d+\.\d+-(?:alpha|beta|rc)\.\d+$/.test(version)) throw Error('Only explicit alpha, beta or rc versions may publish here.');
+          if (license !== 'Apache-2.0') throw Error('Release license metadata must match LICENSE.');
+          const tag = 'v' + version;
+          if (process.env.CC_REF_TYPE === 'tag' && process.env.CC_REF_NAME !== tag) throw Error('Tag and package version disagree.');
+          if (!existsSync(`docs/release-${version}.md`)) throw Error('Version-specific release notes are required.');
+          appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\ntag=${tag}\n`);
+          NODE
+
+  browser:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22', '24']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - run: npm run check
+      - run: npm test
+      - run: npm run package:web
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: matrix.node == '24'
+        with:
+          name: release-browser
+          path: |
+            dist/*-web.zip
+            dist/*-source.zip
+            dist/SHA256SUMS-web.txt
+            dist/web-release-manifest.json
+          if-no-files-found: error
+
+  desktop:
+    needs: [prepare, browser]
+    if: github.event_name != 'workflow_dispatch' || inputs.build_desktop
+    continue-on-error: true
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: linux
+            runner: ubuntu-24.04
+            args: --linux --x64
+          - label: windows
+            runner: windows-2022
+            args: --win --x64
+          - label: macos
+            runner: macos-15
+            args: --mac --arm64 --x64
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install desktop build dependencies
+        id: install
+        run: npm ci
+      - name: Package on the target operating system
+        id: package
+        env:
+          CC_BUILD_ARGS: ${{ matrix.args }}
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx --no-install electron-builder $CC_BUILD_ARGS --publish never
+      - name: Record the actual native build outcome
+        if: always()
+        env:
+          CC_LABEL: ${{ matrix.label }}
+          CC_RUNNER_OS: ${{ runner.os }}
+          CC_RUNNER_ARCH: ${{ runner.arch }}
+          CC_INSTALL_OUTCOME: ${{ steps.install.outcome }}
+          CC_PACKAGE_OUTCOME: ${{ steps.package.outcome }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { mkdirSync, writeFileSync, readdirSync, rmSync } from 'node:fs';
+          mkdirSync('dist', { recursive: true });
+          const packaged = process.env.CC_PACKAGE_OUTCOME === 'success';
+          if (!packaged) for (const name of readdirSync('dist')) if (/\.(zip|tar\.gz)$/.test(name)) rmSync(`dist/${name}`);
+          const status = {
+            target: process.env.CC_LABEL, runnerOS: process.env.CC_RUNNER_OS, runnerArchitecture: process.env.CC_RUNNER_ARCH,
+            install: process.env.CC_INSTALL_OUTCOME, packaging: process.env.CC_PACKAGE_OUTCOME,
+            nativeRuntimeTested: false, publisherSigned: false, appleNotarized: false,
+            note: 'Packaging on a target operating system is not an application launch or external-editor test.'
+          };
+          writeFileSync(`dist/native-status-${status.target}.json`, JSON.stringify(status, null, 2) + '\n');
+          NODE
+      - name: Retain completed native packages and status
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-native-${{ matrix.label }}
+          path: |
+            dist/Computation-Constellations-*.zip
+            dist/Computation-Constellations-*.tar.gz
+            dist/native-status-*.json
+          if-no-files-found: warn
+
+  publish:
+    needs: [prepare, browser, desktop]
+    if: always() && needs.prepare.result == 'success' && needs.browser.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: release-assets
+      - name: Assemble checksums and precise release evidence
+        env:
+          CC_VERSION: ${{ needs.prepare.outputs.version }}
+          CC_COMMIT: ${{ github.sha }}
+          CC_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CC_DESKTOP_RESULT: ${{ needs.desktop.result }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync, writeFileSync, readdirSync, statSync, copyFileSync } from 'node:fs';
+          import { createHash } from 'node:crypto';
+          const dir = 'release-assets', version = process.env.CC_VERSION;
+          const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+          for (const suffix of ['web', 'source']) {
+            const name = `Computation-Constellations-${version}-${suffix}.zip`;
+            if (!statSync(`${dir}/${name}`).isFile()) throw Error('Required release asset missing: ' + name);
+          }
+          const assets = readdirSync(dir).filter(name => /\.(zip|tar\.gz)$/.test(name)).sort().map(file => {
+            const bytes = readFileSync(`${dir}/${file}`);
+            return { file, bytes: bytes.length, sha256: hash(bytes) };
+          });
+          const reported = readdirSync(dir).filter(name => /^native-status-.*\.json$/.test(name)).sort().map(name => JSON.parse(readFileSync(`${dir}/${name}`, 'utf8')));
+          const nativeBuilds = ['linux', 'windows', 'macos'].map(target => reported.find(x => x.target === target) || {
+            target, packaging: 'no build report', matrixResult: process.env.CC_DESKTOP_RESULT,
+            nativeRuntimeTested: false, note: 'No native package is certified by this missing build report.'
+          });
+          const manifest = { version, commit: process.env.CC_COMMIT, workflow: process.env.CC_RUN_URL,
+            requiredChecks: { syntax: 'passed', nodeTests: 'passed on Node 22 and 24', browserSourcePackages: 'passed' },
+            browserNativeXMLTests: 'not run by this workflow', nativeBuilds, assets };
+          writeFileSync(`${dir}/release-manifest.json`, JSON.stringify(manifest, null, 2) + '\n');
+          const names = readdirSync(dir).filter(name => statSync(`${dir}/${name}`).isFile() && name !== 'SHA256SUMS.txt').sort();
+          writeFileSync(`${dir}/SHA256SUMS.txt`, names.map(name => `${hash(readFileSync(`${dir}/${name}`))}  ${name}`).join('\n') + '\n');
+          copyFileSync(`docs/release-${version}.md`, 'RELEASE-NOTES.md');
+          const outcomes = nativeBuilds.map(x => `- ${x.target}: dependency installation ${x.install || 'not reported'}; packaging ${x.packaging || 'not reported'}; native runtime not tested.`).join('\n');
+          writeFileSync('RELEASE-NOTES.md', readFileSync('RELEASE-NOTES.md', 'utf8') + `\n## This release run\n\nCommit: ${process.env.CC_COMMIT}\n\n[Build evidence](${process.env.CC_RUN_URL})\n\n${outcomes}\n`);
+          NODE
+      - name: Publish a new immutable-version prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CC_TAG: ${{ needs.prepare.outputs.tag }}
+          CC_VERSION: ${{ needs.prepare.outputs.version }}
+          CC_COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          const repo = process.env.GH_REPO, tag = process.env.CC_TAG;
+          const headers = { Accept: 'application/vnd.github+json', Authorization: `Bearer ${process.env.GH_TOKEN}` };
+          async function get(path) {
+            const result = await fetch(`https://api.github.com/repos/${repo}/${path}`, { headers });
+            if (result.status === 404) return null;
+            if (!result.ok) throw Error(`GitHub verification failed (${result.status}).`);
+            return result.json();
+          }
+          if (await get(`releases/tags/${tag}`)) throw Error(`Release ${tag} already exists; refusing to overwrite it.`);
+          let object = (await get(`git/ref/tags/${tag}`))?.object;
+          for (let depth = 0; object?.type === 'tag' && depth < 5; depth++) object = (await get(`git/tags/${object.sha}`))?.object;
+          if (object && (object.type !== 'commit' || object.sha !== process.env.CC_COMMIT)) throw Error('Existing tag does not identify the tested commit.');
+          NODE
+          gh release create "$CC_TAG" release-assets/* --target "$CC_COMMIT" --title "Computation Constellations $CC_VERSION" --notes-file RELEASE-NOTES.md --prerelease --latest=false

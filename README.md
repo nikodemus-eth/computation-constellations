@@ -1,6 +1,52 @@
 # Computation Constellations
 
-A local-first architecture authoring and explanation workspace. The application never executes the systems represented by its diagrams.
+A local architecture workspace for designing a system, explaining its behavior, and handing a complete build roadmap to a person or AI agent.
+
+**Version 0.4.0-alpha.1 · Apache 2.0 · Runs locally · No account or API key**
+
+[Download the alpha](https://github.com/nikodemus-eth/computation-constellations/releases/tag/v0.4.0-alpha.1) · [Five-minute quickstart](docs/quickstart.md) · [Agent guide](docs/agent-guide.md) · [Contributing](CONTRIBUTING.md)
+
+## Try it in five minutes
+
+1. Download the **web.zip** asset from the release and extract the entire archive. Install Node.js 22+ if needed.
+2. In that folder, run `node server.mjs`. No package installation is needed.
+3. Open **http://127.0.0.1:4173/?example=support**.
+4. Choose **Build roadmap** to inspect the example's requirements and three build steps.
+5. Choose **Export → handoff bundle → private**. Give `roadmap.md` or `handoff.json` to your coding agent with your actual request.
+
+The support-routing example uses synthetic requests and explicit rules. It has its own saved workspace. The original examples and the 17-star master remain available separately. The application and CLI edit plans and export context; execution happens in the receiving development environment under the user's authorization.
+
+## Complete handoffs for people and agents
+
+Use **Build roadmap** to record the outcome, included and excluded scope, invariants, required evidence, human decisions, build steps, dependencies, and acceptance criteria. Saving creates a new draft revision. Build-step dependencies are explicit; diagram arrows describe the system rather than implying build order.
+
+The default private export is a ZIP containing:
+
+| File | Contents |
+| --- | --- |
+| `map.drawio` | The selected editable constellation and its full pinned component catalog. |
+| `roadmap.md` | A readable build plan plus the complete machine payload. |
+| `handoff.json` | The map, nested views, contracts, constraints, task plan, evidence references, and current unverified review claims. |
+| `SHA256SUMS.txt` | File checksums. The JSON also carries source-revision, plan, and package digests. |
+| `README.txt` | Scope, verification commands, and sharing guidance. |
+
+Unrelated use cases, local snapshot history, and imported original bytes are excluded. The complete pinned catalog is included so the source-revision digest can be verified, including definitions not used in the selected view. Evidence references are preserved as authored; linked files are not downloaded or embedded. Public exports remove requirements and private detail and are structural references, not complete build assignments.
+
+The dependency-free CLI supports inspection, validation, contract templates, revision-guarded plan updates, export, and digest verification. It is included in both ZIP editions. From the extracted folder or a source checkout:
+
+```sh
+node scripts/cc.mjs inspect docs/examples/support-request-routing.drawio
+node scripts/cc.mjs export docs/examples/support-request-routing.drawio \
+  --contract docs/examples/support-request-routing.plan.json \
+  --json output/handoff.json --markdown output/roadmap.md
+node scripts/cc.mjs verify output/handoff.json
+```
+
+See the [agent guide](docs/agent-guide.md) for a plan-editing workflow, strict validation, schema, receiving-agent prompt, and return-evidence contract. [AGENTS.md](AGENTS.md) documents repository conventions for coding agents. The [JSON Schema](schemas/handoff.schema.json) describes the interchange format.
+
+## Open source and releases
+
+The project is licensed under [Apache License 2.0](LICENSE). Browser and source archives are reproducible from identical inputs with `npm run package:web`. GitHub Actions checks Node 22 and 24, publishes versioned prereleases, and attempts portable desktop builds for Linux, Windows, and macOS. Each release includes checksums and a manifest stating which assets and checks actually completed. Native alpha packages are unsigned and not Apple-notarized.
 
 ## See it in action
 
@@ -56,9 +102,11 @@ Imports are limited to 2 MiB and 16,000 XML elements. The parser rejects DTDs/en
 
 Private exports preserve authored descriptions and metadata. Public exports contain only the selected use case and exclude restricted stars/appearances/connectors and dependent records. To prevent indirect leakage, they also omit local labels, descriptions, conditions, walkthroughs, evidence, audit/history and unknown custom fields. Public export is deliberately conservative and is labeled a derived draft. Inspect the exported artifact before distributing it.
 
-SVG contains only generated vector shapes/text, with no embedded editable source. Text describes views and ordered routes. The manifest states revisions, audience, and redaction scope. The app reports a **download request**, because browser download completion cannot be guaranteed by creating a download link.
+SVG contains only generated vector shapes/text, with no embedded editable source. Text now contains the complete selected handoff as Markdown, including its JSON payload. The manifest states revisions, audience, and redaction scope. The app reports a **download request**, because browser download completion cannot be guaranteed by creating a download link.
 
 ## Verification
+
+From a source checkout or the source ZIP:
 
 ```sh
 npm run check
@@ -69,6 +117,8 @@ With the server running, open **http://127.0.0.1:4173/tests/browser.html** for b
 
 - Model suite: identity/reuse, layout isolation, catalog pinning, approval history, invalid references, cycles, evidence freshness, redaction, save failure/recovery, inert SVG and accessible text.
 - Browser suite: editable round trips, nested views, historical catalog pins, unknown scalar preservation, physical redaction, and malicious/unsupported import rejection.
+- Handoff and CLI suites: complete metadata, multiline contract round trips, plan repair, exact source/plan/package digests, stale revisions, work dependencies, source-file protection, and public redaction.
+- Packaging suite: runnable archive contents, reproducibility, missing inputs, and symlink rejection.
 - UI checks performed during development are recorded in `docs/verification.md`.
 
 Human comparative usability evaluation, external Desktop certification, independent security review, and production/multi-user deployment are not completed or claimed.
@@ -77,6 +127,8 @@ Human comparative usability evaluation, external Desktop certification, independ
 
 - `src/model.js`: semantic model, seed cases, validation, revisions, recovery and redaction.
 - `src/io.js`: inert XML, SVG/text exports and browser downloads.
+- `src/handoff.js`: shared task-plan validation, complete handoff generation, Markdown, and digests.
+- `scripts/cc.mjs`: offline agent command line using the same model and handoff implementation.
 - `src/app.js`: authoring interface, accessible controls, walkthroughs and local persistence.
 - `styles.css`: responsive visual system and reduced-motion support.
 - `server.mjs`: dependency-free, loopback-only static preview server with a strict route allowlist and CSP.
@@ -101,9 +153,9 @@ The vocabulary and five-column geography come from the user-supplied candidate m
 
 Source groups list modality examples in descriptions; concrete group members are deliberately unresolved. Mixed capabilities explicitly require implementation-specific deterministic/probabilistic labeling. Owner names, deployed protocols, schema URLs and actual permissions are unknown, not invented. Solid lines describe data, dashed lines control, dotted lines observation; these are plausible relationships, not a pixel-exact tracing or verified integration inventory. Metadata and provenance are available in the inspector; zoom and the searchable component list support the larger map.
 
-## Standalone desktop edition (17 stars)
+## Standalone desktop edition
 
-Version 0.3.0 includes an Electron shell that opens the 17-star workspace by default. It serves only bundled assets through a private `constellation://app` protocol: no localhost server, system Node.js, account, or Internet connection is needed. Renderer Node integration is disabled; context isolation and Chromium sandboxing are enabled. Native file selection and export Save dialogs are provided by the desktop runtime.
+The Electron shell opens the five-component support-routing example and its build roadmap by default. The 17-star workspace remains available from the sidebar. It serves only bundled assets through a private `constellation://app` protocol: no localhost server, system Node.js, account, or Internet connection is needed. Renderer Node integration is disabled; context isolation and Chromium sandboxing are enabled. Native file selection and export Save dialogs are provided by the desktop runtime.
 
 Portable distribution targets:
 - Windows x64: ZIP containing the executable and required runtime files.
@@ -112,7 +164,7 @@ Portable distribution targets:
 
 Extract the entire archive before launching. These development builds are not publisher-signed or Apple-notarized. macOS bundles use a local ad-hoc signature for integrity. Distribution to other machines may require OS trust approval; signing for public release requires the publisher's credentials.
 
-The desktop app keeps its own local profile. Browser edits do not migrate automatically: export a private `.drawio` from the browser, then use **Import diagram** in the desktop app. Use editable exports as portable backups. The original and 17-star workspaces remain separately saved, and the 17-star workspace is the startup view. No auto-update service is configured. See `desktop/READ-ME.txt` for launch and recovery notes.
+The desktop app keeps its own local profile. Browser edits do not migrate automatically: export a private `.drawio` from the browser, then use **Import diagram** in the desktop app. Use editable exports as portable backups. The original, support example, and 17-star workspaces remain separately saved. No auto-update service is configured. See `desktop/READ-ME.txt` for launch and recovery notes.
 
 Build from source with Node.js 22+:
 
@@ -124,7 +176,7 @@ npm run desktop:smoke
 npm run dist
 ```
 
-The smoke test uses a temporary profile and checks the 17-star screen, three constellations, editable XML round trip, secure context, isolated renderer and storage across a reload. Windows and Linux runtime testing requires those operating systems; cross-packaging is not runtime certification.
+The smoke test uses a temporary profile and checks the support example, 17-star model, editable XML and saved-plan round trips, handoff digests, secure context, isolated renderer, and storage across a reload. Run it in a desktop-capable environment. Packaging on an operating system is not application-launch or external-editor certification; release manifests distinguish those checks.
 
 
 ## Visio export
@@ -135,4 +187,4 @@ Generate the supplied 17-star package with `npm run visio:package`. The ZIP in `
 
 This is one-way export: the app cannot reimport Visio edits. Container relationships and walkthrough/review records remain metadata rather than executable Visio behavior. Visio does not enforce this app's governance rules. Keep the draw.io file as the app-editable backup.
 
-Validation: 22 automated tests passed. An independent libvisio 0.1.11 reader parsed and rendered all four drawing pages and all 17 stencil masters. ZIP integrity, XML and internal relationship targets were checked. Microsoft Visio itself was unavailable on this Mac, so opening/editing there remains unverified.
+Earlier Visio validation: an independent libvisio 0.1.11 reader parsed and rendered all four drawing pages and all 17 stencil masters. ZIP integrity, XML and internal relationship targets were checked. Microsoft Visio opening/editing remains unverified. The current automated suite retains the Visio package checks alongside handoff and CLI coverage.
